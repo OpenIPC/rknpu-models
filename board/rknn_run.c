@@ -1,0 +1,198 @@
+/*
+ * rknn_run: runs a precompiled .rknn on an RV1126/RV1109 with Rockchip's
+ * runtime (airockchip/rknpu 1.7.7, the "mini" one is enough), for
+ * scripts/board.py.
+ *
+ *   rknn_run <model.rknn> <list>
+ *
+ * Each line of <list> is "<out_prefix> <in0> [<in1> ...]": input k is filled
+ * from file in<k>, exactly its size, passed through as it is (uint8, the
+ * model's own layout); output i is written to <out_prefix>.<i>.bin as the
+ * runtime gives it, quantized. For the first line, each output's dims and
+ * quantization are printed:
+ *
+ *   output <i> '<name>': 1x<C>x<H>x<W> NCHW|NHWC type <t> scale <s> zp <z>
+ *
+ * and at the end "runs <n>, npu <ms> ms each on average". The model is
+ * loaded once.
+ *
+ * The runtime is dlopen()ed (librknn_runtime.so exports the rknn_* calls), so
+ * building this takes rknn_api.h alone:
+ *   arm-linux-gnueabihf-gcc -O2 -I<dir of rknn_api.h> -o rknn_run rknn_run.c -ldl
+ */
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "rknn_api.h"
+
+#define MAX_IO 8
+
+static struct {
+    __typeof__(rknn_init) *init;
+    __typeof__(rknn_destroy) *destroy;
+    __typeof__(rknn_query) *query;
+    __typeof__(rknn_inputs_set) *inputs_set;
+    __typeof__(rknn_run) *run;
+    __typeof__(rknn_outputs_get) *outputs_get;
+    __typeof__(rknn_outputs_release) *outputs_release;
+} rk;
+
+static int load_runtime(void) {
+    void *lib = dlopen("librknn_runtime.so", RTLD_NOW | RTLD_GLOBAL);
+    if (!lib) {
+        fprintf(stderr, "%s\n", dlerror());
+        return -1;
+    }
+    struct {
+        void **fn;
+        const char *name;
+    } syms[] = {
+        {(void **)&rk.init, "rknn_init"},
+        {(void **)&rk.destroy, "rknn_destroy"},
+        {(void **)&rk.query, "rknn_query"},
+        {(void **)&rk.inputs_set, "rknn_inputs_set"},
+        {(void **)&rk.run, "rknn_run"},
+        {(void **)&rk.outputs_get, "rknn_outputs_get"},
+        {(void **)&rk.outputs_release, "rknn_outputs_release"},
+    };
+    for (size_t i = 0; i < sizeof syms / sizeof syms[0]; i++)
+        if (!(*syms[i].fn = dlsym(lib, syms[i].name))) {
+            fprintf(stderr, "librknn_runtime.so has no %s\n", syms[i].name);
+            return -1;
+        }
+    return 0;
+}
+
+static void *read_file(const char *path, long *size) {
+    FILE *f = fopen(path, "rb");
+    void *buf = NULL;
+    if (!f)
+        return NULL;
+    if (fseek(f, 0, SEEK_END) == 0 && (*size = ftell(f)) > 0 && fseek(f, 0, SEEK_SET) == 0 &&
+        (buf = malloc((size_t)*size)) && fread(buf, 1, (size_t)*size, f) != (size_t)*size) {
+        free(buf);
+        buf = NULL;
+    }
+    fclose(f);
+    return buf;
+}
+
+static double now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3) {
+        fprintf(stderr, "usage: %s model.rknn list\n", argv[0]);
+        return 2;
+    }
+    if (load_runtime())
+        return 1;
+    long msize = 0;
+    void *model = read_file(argv[1], &msize);
+    if (!model) {
+        fprintf(stderr, "cannot read %s\n", argv[1]);
+        return 1;
+    }
+    rknn_context ctx;
+    int ret = rk.init(&ctx, model, (uint32_t)msize, 0);
+    free(model);
+    if (ret != RKNN_SUCC) {
+        fprintf(stderr, "rknn_init: %d\n", ret);
+        return 1;
+    }
+    rknn_input_output_num num;
+    if (rk.query(ctx, RKNN_QUERY_IN_OUT_NUM, &num, sizeof num) != RKNN_SUCC ||
+        num.n_input > MAX_IO || num.n_output > MAX_IO) {
+        fprintf(stderr, "cannot query the tensors\n");
+        return 1;
+    }
+    rknn_tensor_attr in[MAX_IO], out[MAX_IO];
+    for (uint32_t i = 0; i < num.n_input + num.n_output; i++) {
+        const int o = i >= num.n_input;
+        rknn_tensor_attr *a = o ? &out[i - num.n_input] : &in[i];
+        memset(a, 0, sizeof *a);
+        a->index = o ? i - num.n_input : i;
+        if (rk.query(ctx, o ? RKNN_QUERY_OUTPUT_ATTR : RKNN_QUERY_INPUT_ATTR, a, sizeof *a) !=
+            RKNN_SUCC) {
+            fprintf(stderr, "cannot query tensor %u\n", i);
+            return 1;
+        }
+    }
+    FILE *list = fopen(argv[2], "r");
+    if (!list) {
+        perror(argv[2]);
+        return 1;
+    }
+    char line[2048];
+    int runs = 0;
+    double ms = 0;
+    while (fgets(line, sizeof line, list)) {
+        char *word[MAX_IO + 1];
+        uint32_t nw = 0;
+        for (char *t = strtok(line, " \t\r\n"); t && nw < MAX_IO + 1; t = strtok(NULL, " \t\r\n"))
+            word[nw++] = t;
+        if (!nw)
+            continue;
+        if (nw != num.n_input + 1) {
+            fprintf(stderr, "a line wants a prefix and %u inputs\n", num.n_input);
+            return 1;
+        }
+        for (uint32_t k = 0; k < num.n_input; k++) {
+            long size = 0;
+            void *buf = read_file(word[k + 1], &size);
+            if (!buf || size != (long)in[k].size) {
+                fprintf(stderr, "%s: want exactly %u bytes\n", word[k + 1], in[k].size);
+                return 1;
+            }
+            rknn_input ri = {.index = k, .buf = buf, .size = in[k].size, .pass_through = 1,
+                .type = in[k].type, .fmt = in[k].fmt};
+            ret = rk.inputs_set(ctx, 1, &ri);
+            free(buf);
+            if (ret != RKNN_SUCC) {
+                fprintf(stderr, "rknn_inputs_set: %d\n", ret);
+                return 1;
+            }
+        }
+        rknn_output ro[MAX_IO];
+        memset(ro, 0, sizeof ro);
+        for (uint32_t i = 0; i < num.n_output; i++)
+            ro[i].index = i;
+        const double t0 = now_ms();
+        if ((ret = rk.run(ctx, NULL)) != RKNN_SUCC ||
+            (ret = rk.outputs_get(ctx, num.n_output, ro, NULL)) != RKNN_SUCC) {
+            fprintf(stderr, "run: %d\n", ret);
+            return 1;
+        }
+        ms += now_ms() - t0;
+        for (uint32_t i = 0; i < num.n_output; i++) {
+            char path[1100];
+            snprintf(path, sizeof path, "%s.%u.bin", word[0], i);
+            FILE *f = fopen(path, "wb");
+            if (!f || fwrite(ro[i].buf, 1, ro[i].size, f) != ro[i].size || fclose(f)) {
+                perror(path);
+                return 1;
+            }
+            if (runs == 0) {
+                const rknn_tensor_attr *a = &out[i];
+                /* dims are innermost first: {W, H, C, N}, or {C, W, H, N} for NHWC */
+                const int nhwc = a->fmt == RKNN_TENSOR_NHWC;
+                printf("output %u '%s': 1x%ux%ux%u %s type %d scale %g zp %u\n", i, a->name,
+                    nhwc ? a->dims[0] : a->dims[2], nhwc ? a->dims[2] : a->dims[1],
+                    nhwc ? a->dims[1] : a->dims[0], nhwc ? "NHWC" : "NCHW", (int)a->type,
+                    a->scale, a->zp);
+            }
+        }
+        rk.outputs_release(ctx, num.n_output, ro);
+        runs++;
+    }
+    fclose(list);
+    printf("runs %d, npu %.2f ms each on average\n", runs, runs ? ms / runs : 0.0);
+    rk.destroy(ctx);
+    return 0;
+}

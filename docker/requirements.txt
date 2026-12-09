@@ -1,0 +1,24 @@
+# What rknn-toolkit 1.7.7 imports, at the versions its own requirements.txt
+# pins where Python 3.8 has a wheel for them, and numpy and scipy where
+# tensorflow 2.2 pins its own. Downloaded on the host by toolkit.sh and
+# installed in the image from those files alone.
+--extra-index-url https://download.pytorch.org/whl/cpu
+numpy==1.18.5
+protobuf==3.13.0
+flatbuffers==1.10
+requests==2.22.0
+psutil==5.9.8
+ruamel.yaml==0.17.21
+scipy==1.4.1
+tqdm==4.63.0
+opencv-python-headless==4.5.1.48
+onnx==1.10.0
+onnxoptimizer==0.2.7
+onnxruntime==1.9.0
+Pillow==8.4.0
+networkx==1.11
+ply==3.11
+lmdb==1.4.1
+h5py==2.10.0
+tensorflow==2.2.0
+torch==1.10.0+cpu

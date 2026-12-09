@@ -1,0 +1,125 @@
+# Builds every model in models.txt from its pinned sources and publishes them
+# as a release. Run by hand (Actions -> release -> Run workflow) and only that
+# way: release assets are never uploaded from a workstation, so each one can be
+# traced to the commit and run that built it.
+#
+# Two jobs, as rknn-toolkit 1.7.7 neither precompiles nor simulates on a PC:
+#   quantize  on GitHub's runner: export, the NV12 front, rknn-toolkit
+#   board     on the project's own runner, which reaches an RV1126 through
+#             $RKNPU_SSH in its environment (README, "Releases"): precompile,
+#             the gate and the operating points on the board, then publish.
+#             It is registered for one job at a time (--ephemeral), by whoever
+#             runs the release, and no workflow here runs on a pull request.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create (e.g. v1). Must not exist yet.
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  quantize:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      # The toolkit's image fetches its wheels with the image's own Python
+      # (toolkit.sh, $PY38); set up first, so 3.11 is the python3 after it.
+      - uses: actions/setup-python@v5
+        id: py38
+        with:
+          python-version: "3.8"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Export dependencies
+        run: |
+          pip install -q -r requirements-export.txt
+          sudo apt-get install -qy gcc-arm-linux-gnueabihf >/dev/null
+
+      - name: Quantize
+        env:
+          PY38: ${{ steps.py38.outputs.python-path }}
+        run: bash scripts/build.sh out quantize
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quantized
+          path: |
+            out/onnx/*.onnx
+            out/sim/*.rknn
+            out/rknn_run
+          if-no-files-found: error
+
+  board:
+    needs: quantize
+    runs-on: [self-hosted, rknpu]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: quantized
+          path: out
+
+      - name: Dependencies
+        run: |
+          uv venv -q --clear --python 3.11 "$RUNNER_TEMP/venv"
+          uv pip install -q --python "$RUNNER_TEMP/venv/bin/python" \
+            --index-strategy unsafe-best-match -r requirements-export.txt -r requirements-points.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Precompile and check on the board
+        run: bash scripts/build.sh out board
+
+      # A detector built byte for byte as in the last release keeps its
+      # operating points (reuse_points.sh): measuring them again is a quarter
+      # of an hour of COCO val2017 on the board for the same numbers.
+      - name: Operating points
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev=$(gh release list --limit 100 --json tagName --jq '.[].tagName' |
+            grep -E '^v[0-9]+$' | sort -V | tail -1 || true)
+          bash scripts/reuse_points.sh out "$prev"
+          if [ -s out/points.todo ]; then
+            bash scripts/fetch.sh coco.txt .cache/coco
+            unzip -qo -d coco .cache/coco/val2017.zip
+            unzip -qo -d coco .cache/coco/annotations_trainval2017.zip annotations/instances_val2017.json
+          fi
+          bash scripts/points.sh out coco/val2017 coco/annotations/instances_val2017.json
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          {
+            echo "Built by run ${{ github.run_id }} from ${{ github.sha }}, with rknn-toolkit"
+            echo "1.7.7 and precompiled by an RV1126's driver (airockchip/rknpu 1.7.7)."
+            echo
+            echo "int8, the precompiled model on the RV1126's NPU, against FP32 on the eval images:"
+            echo
+            cat out/eval.md
+            echo
+            echo "What each preset of majestic's object detection gets from these models"
+            echo "(\`<model>.json\`, installed beside the model), on the board, on COCO val2017:"
+            echo
+            cat out/points.md
+          } > notes.md
+          gh release create "$TAG" --target "${{ github.sha }}" --title "$TAG" \
+            --notes-file notes.md out/*.rknn out/yolov8n.json out/pvdn.json out/SHA256SUMS \
+            out/eval.md out/points.md

@@ -1,0 +1,37 @@
+# What board.py puts on the board and board/rknn_run.c builds against:
+# airockchip/rknpu at its 1.7.7 release (2026-11-06, "Update RK1808/RV1109/RV1126
+# NPU Driver to 1.7.7"), pinned by commit and each file by hash.
+# The 16-byte files are symbolic links in that repository: their content is the target.
+commit 64c0ec575f18d43e41a66e10b68aba4266f25386
+# path  sha256
+drivers/linux-armhf-puma-mini/usr/lib/libArchModelSw.so 84c026ecbd14b9526d920d0e6242d5c6fabfa6de2779ac0562f7565d60353c1f
+drivers/linux-armhf-puma-mini/usr/lib/libGAL.so dbed8d6b3ced5e0bacba4f5fd9c140a048e3421a46642f69365b418d26fe32b4
+drivers/linux-armhf-puma-mini/usr/lib/libNNArchPerf.so 50327061454b1ff8327ff3e3e2d2ba19117947c2fbd449d931b35f4411394f5d
+drivers/linux-armhf-puma-mini/usr/lib/libOpenVX.so 887083a4472849d2ecfd5f480aa4cc60e4d81d310697633723a5f1ff6248f980
+drivers/linux-armhf-puma-mini/usr/lib/libOpenVX.so.1 887083a4472849d2ecfd5f480aa4cc60e4d81d310697633723a5f1ff6248f980
+drivers/linux-armhf-puma-mini/usr/lib/libOpenVX.so.1.2 7bbab6c13f0e0b04f4f6d2813c5cd45a399bc9bf5447d98c2f61c4c467c1f69c
+drivers/linux-armhf-puma-mini/usr/lib/libOpenVXU.so 4e2e1c65a36e271fc6e4b9b7c67981a553a1f7a0da2079f95636bc1966db80e4
+drivers/linux-armhf-puma-mini/usr/lib/libVSC_Lite.so b4fd2ec837f7c3748b52879537a93f4b07413aba794c311e9ed991dc82151be0
+drivers/linux-armhf-puma-mini/usr/lib/librknn_runtime.so a8196b64b6319e750349aa99677ea64efd0ee0aff632a5bb578e375d402fbc21
+drivers/linux-armhf-puma/usr/lib/libArchModelSw.so 84c026ecbd14b9526d920d0e6242d5c6fabfa6de2779ac0562f7565d60353c1f
+drivers/linux-armhf-puma/usr/lib/libCLC.so 1597c1a53084911882508ffce1ea33a3f18ee96bca74dd7590a9f2166b286184
+drivers/linux-armhf-puma/usr/lib/libGAL.so 32b85962604006ee0d10206cdd1c4e09d21702b42acc48b057861c9be9ca6d93
+drivers/linux-armhf-puma/usr/lib/libNNArchPerf.so 50327061454b1ff8327ff3e3e2d2ba19117947c2fbd449d931b35f4411394f5d
+drivers/linux-armhf-puma/usr/lib/libNNGPUBinary.so bf625b97c505b52c43b2f21f2925d504a0b43ce74c459925737f83013e75d7ea
+drivers/linux-armhf-puma/usr/lib/libNNVXCBinary.so b85fe95c092530a94a186df8bc56fea6de58bba42148407bf0a289ba339db468
+drivers/linux-armhf-puma/usr/lib/libOpenCL.so.1 19ac6777958cd3693a1b482c57f285fcef4f11443c298ac7b1ca1506ae4e6301
+drivers/linux-armhf-puma/usr/lib/libOpenCL.so.1.2 dc5836e11948bff083b414ccb428831a19f7f0b6c4fa0bc95010df25d11c6fe1
+drivers/linux-armhf-puma/usr/lib/libOpenVX.so 887083a4472849d2ecfd5f480aa4cc60e4d81d310697633723a5f1ff6248f980
+drivers/linux-armhf-puma/usr/lib/libOpenVX.so.1 887083a4472849d2ecfd5f480aa4cc60e4d81d310697633723a5f1ff6248f980
+drivers/linux-armhf-puma/usr/lib/libOpenVX.so.1.2 e4f2914880fa7a0ee05cf8fdd7bd292672376deff938bcd9fce37644741442e3
+drivers/linux-armhf-puma/usr/lib/libOpenVXU.so 4e2e1c65a36e271fc6e4b9b7c67981a553a1f7a0da2079f95636bc1966db80e4
+drivers/linux-armhf-puma/usr/lib/libOvx12VXCBinary.so 17c1077718303c9951ffe262624b49e6ba22fd079d875ebcf7b48d61a6106d78
+drivers/linux-armhf-puma/usr/lib/libVSC.so d3c357d59d7778de165f4fcee8987048ab88d4c80ed35578671c815695167484
+drivers/linux-armhf-puma/usr/lib/libneuralnetworks.so 82b9c52d1580c7d1944de2bfa9adac82b1db10b575302b57dc4170ef8a1d307b
+drivers/linux-armhf-puma/usr/lib/librknn_runtime.so 86ae7cdc32a1434aedb1d20ca4df9b5327381f85e7cf0579c7f7d9a728ac1cbe
+drivers/linux-armhf-puma/usr/lib/npu/rknn/memory_profile d885bead96f5126e39c9313792f773cd6e9a094bfc81b327c3016bd44ae0e788
+drivers/linux-armhf-puma/usr/lib/npu/rknn/plugins/libann_plugin.so 658c24b8065a2e2bf5e2694b80b2a63f52c49b327cdacf77dc239f0f8ba4ee3e
+drivers/linux-armhf-puma/usr/lib/npu/rknn/plugins/librknn_plugin.so b1df0420495d0e8ea7fbbb68cf50daeb74f09c936d7eac0b22dc46a541d6c9c3
+drivers/linux-armhf-puma/usr/lib/npu/rknn/rknn_precompile 75bc0ba851aa45a242280a374ea5ee448519ed4c67d9a45b1d26417ac0993cd6
+drivers/npu_ko/galcore_puma.ko 49bbb4f5099660dce7692304b80d9e988801d54d2785914be8fd5b6d3642bf01
+rknn/rknn_api/librknn_api/include/rknn_api.h 03dc4dc0e1ec106e2668d804aed0a41cbb32f3ef870519abac081695dd2c76e5

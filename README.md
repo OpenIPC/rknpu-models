@@ -1,0 +1,101 @@
+# rknpu-models
+
+Object detectors compiled for the NPU of Rockchip's RV1126 and RV1109, for
+majestic's object detection on OpenIPC firmware.
+
+| model | input | classes | NPU time, RV1126 / RV1109 |
+|---|---|---|---|
+| `yolov8n.rknn` | 640x384 NV12 | person, bicycle, car, motorcycle, bus, truck, cat, dog | 60 / 44 ms |
+| `pvdn.rknn` | 640x352 NV12 | person, vehicle | 39 / 37 ms |
+
+The times are the lab's two boards, one model precompiled on the RV1126 and
+run on both by the mini runtime; the RV1109 runs its NPU at the clock its
+devfreq picks, which came out the faster of the two.
+
+They are compiled from the checkpoints, and scored the way, of
+[OpenIPC/xmnpu-models](https://github.com/OpenIPC/xmnpu-models), which trains
+them, as [OpenIPC/sgsnpu-models](https://github.com/OpenIPC/sgsnpu-models)
+compiles them for SigmaStar's NPU. `export.py`, `operating_points.py`,
+`manifest.py`, `fetch.sh`, `images.txt` and `coco.txt` are that
+repository's.
+
+Each model is exported without its decode/NMS head: six uint8 NCHW outputs,
+a 64-channel DFL box map and a class map per stride (8, 16, 32), each with a
+scale and a zero point. Decoding is the consumer's job. `<model>.json` beside a model names its class channels
+and the presets' thresholds, as xmnpu-models' README describes, and carries
+the `"model"` block sgsnpu-models' README describes.
+
+## The stack
+
+Rockchip's own, at its latest release, airockchip/rknpu and
+airockchip/rknn-toolkit **1.7.7** (2026-11): `galcore.ko` 6.4.6.5 and the
+"mini" runtime (`drivers/linux-armhf-puma-mini`, 5.5 MB) on the camera,
+which runs precompiled models only. Not RKNN Toolkit2 or Ultralytics' RKNN
+export, which are for the RKNPU2 parts (RK3588, RV1103/RV1106, RV1126B):
+the RV1126 and RV1109 are RKNPU v1.
+
+Toolkit 1.7.7 no longer precompiles on a PC, nor simulates ("not supported
+after version 1.7.3"); both are done on a board. So a build has a board in
+it: `scripts/board.py` precompiles each model with the full runtime's
+`rknn_precompile` on an RV1126, and runs it with the mini runtime there --
+what a camera runs -- for the gate and the operating points. The same
+input precompiles to the same bytes, run after run, and a model
+precompiled on an RV1126 runs on an RV1109.
+
+## The input: NV12, converted in the model
+
+The camera hands the NPU the ISPP's frame as it is: NV12, BT.601 full range.
+Toolkit 1.x has no YUV input of its own, so `scripts/nv12.py` puts the
+conversion in front of the network as layers the NPU runs:
+
+    y  [1, 1, H, W]     uv [1, 1, H/2, W]   (the planes as they lie in memory)
+    uv -> Conv 1x2 stride (1,2) -> U, V
+       -> Resize nearest x2 (asymmetric, floor)
+    [y, u, v] -> Conv 1x1 (the colour matrix, /255) -> Clip 0..1 -> the network
+
+Before quantization the model is the RGB one to 4e-5. Two things are
+measured, not taken on trust:
+
+- The upsampling is `asymmetric`/`floor`, as torch exports YOLOv8's own. With
+  ONNX's default (`half_pixel`) the driver runs it as a shader, which the
+  mini runtime cannot compile.
+- Calibration has one frame more whose planes run 0..255. Each input's
+  quantization is the range calibration shows it, and no picture's chroma
+  reaches both ends (UV came out at 250/255). With it both inputs quantize as
+  the identity, and the camera's bytes go to the NPU as they are; majestic
+  refuses a model whose inputs do not.
+
+## Releases
+
+Only the `release` workflow publishes, never a workstation. A release carries
+the models, their `.json`, `SHA256SUMS`, `eval.md` (the precompiled int8
+model on an RV1126 against FP32 on held-out images; a model that loses a
+detection at 0.5 fails the release) and `points.md` (what each preset
+achieves on COCO val2017, on the board).
+
+The quantizing runs on GitHub's runner. Everything with the board in it runs
+on the project's own runner (`[self-hosted, rknpu]`), which reaches an
+RV1126 running OpenIPC through `$RKNPU_SSH` in its environment: a command
+that runs its arguments on the board. `board.py setup` puts what the board
+needs in `$RKNPU_DIR` (default `/tmp/rknpu`, a tmpfs): both runtimes and
+`galcore_puma.ko` from airockchip/rknpu 1.7.7, pinned in `rknpu.txt`, and
+`rknn_run` (`board/rknn_run.c`), and loads galcore unless one is loaded.
+Nothing else on the board is written. A 512 MB RV1109 is not enough: the
+full runtime ran out of memory there precompiling.
+
+## Building
+
+    pip install -r requirements-export.txt -r requirements-points.txt  # Python 3.11
+    PY38=python3.8 RKNPU_SSH="ssh root@<rv1126>" bash scripts/build.sh out
+    RKNPU_SSH=... bash scripts/points.sh out <val2017> <instances_val2017.json>
+
+It needs Docker and `arm-linux-gnueabihf-gcc` ($CROSS_COMPILE) on this side.
+
+`scripts/toolkit.sh` builds the toolkit's image (Docker, Ubuntu 20.04): the
+wheel from the toolkit's release, hash-checked, and every dependency's wheel
+fetched by a Python 3.8 (`$PY38`), the image's own.
+
+## License
+
+AGPL-3.0, as the Ultralytics YOLOv8 weights the detectors are compiled
+from.
