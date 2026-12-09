@@ -103,7 +103,10 @@ int main(int argc, char **argv) {
         return 1;
     }
     rknn_context ctx;
-    int ret = rk.init(&ctx, model, (uint32_t)msize, 0);
+    /* RKNN_PERF=1: the runtime's per-layer times after the first run, and
+     * each step's own time (inputs_set, run, outputs_get) on average. */
+    const int perf = getenv("RKNN_PERF") != NULL;
+    int ret = rk.init(&ctx, model, (uint32_t)msize, perf ? RKNN_FLAG_COLLECT_PERF_MASK : 0);
     free(model);
     if (ret != RKNN_SUCC) {
         fprintf(stderr, "rknn_init: %d\n", ret);
@@ -134,7 +137,7 @@ int main(int argc, char **argv) {
     }
     char line[2048];
     int runs = 0;
-    double ms = 0;
+    double ms = 0, ms_in = 0, ms_run = 0, ms_out = 0;
     while (fgets(line, sizeof line, list)) {
         char *word[MAX_IO + 1];
         uint32_t nw = 0;
@@ -146,6 +149,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "a line wants a prefix and %u inputs\n", num.n_input);
             return 1;
         }
+        const double t_in = now_ms();
         for (uint32_t k = 0; k < num.n_input; k++) {
             long size = 0;
             void *buf = read_file(word[k + 1], &size);
@@ -172,12 +176,25 @@ int main(int argc, char **argv) {
         for (uint32_t i = 0; i < num.n_output; i++)
             ro[i].index = i;
         const double t0 = now_ms();
-        if ((ret = rk.run(ctx, NULL)) != RKNN_SUCC ||
-            (ret = rk.outputs_get(ctx, num.n_output, ro, NULL)) != RKNN_SUCC) {
+        ms_in += t0 - t_in;
+        if ((ret = rk.run(ctx, NULL)) != RKNN_SUCC) {
             fprintf(stderr, "run: %d\n", ret);
             return 1;
         }
-        ms += now_ms() - t0;
+        const double t1 = now_ms();
+        if ((ret = rk.outputs_get(ctx, num.n_output, ro, NULL)) != RKNN_SUCC) {
+            fprintf(stderr, "outputs_get: %d\n", ret);
+            return 1;
+        }
+        const double t2 = now_ms();
+        ms += t2 - t0;
+        ms_run += t1 - t0;
+        ms_out += t2 - t1;
+        if (perf && runs == 0) {
+            rknn_perf_detail d;
+            if (rk.query(ctx, RKNN_QUERY_PERF_DETAIL, &d, sizeof d) == RKNN_SUCC && d.perf_data)
+                printf("%s\n", d.perf_data);
+        }
         for (uint32_t i = 0; i < num.n_output; i++) {
             char path[1100];
             snprintf(path, sizeof path, "%s.%u.bin", word[0], i);
@@ -206,6 +223,13 @@ int main(int argc, char **argv) {
     }
     fclose(list);
     printf("runs %d, npu %.2f ms each on average\n", runs, runs ? ms / runs : 0.0);
+    if (perf && runs) {
+        rknn_perf_run pr;
+        if (rk.query(ctx, RKNN_QUERY_PERF_RUN, &pr, sizeof pr) == RKNN_SUCC)
+            printf("perf: last run %.2f ms by the runtime\n", pr.run_duration / 1e3);
+        printf("perf: inputs_set %.2f, run %.2f, outputs_get %.2f ms on average\n",
+            ms_in / runs, ms_run / runs, ms_out / runs);
+    }
     rk.destroy(ctx);
     return 0;
 }

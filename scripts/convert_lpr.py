@@ -1,4 +1,6 @@
-# convert_lpr.py <name> <platform> <out>: runs in the rknpu-tk container.
+# convert_lpr.py <name> <platform> <out> [dtype [algorithm [cle]]]: runs in the
+# rknpu-tk container. The optional arguments override the spotter's
+# quantization, for trying another (scored on the board as the gate does).
 # <out>/onnx/<name>.onnx (lpr_front.py's) -> <out>/sim/<name>.rknn, quantized
 # and not precompiled (board.py precompiles), calibrated on the synthetic
 # plates of <out>/lpr/cal (lpr_cal.py) as the camera feeds each network:
@@ -9,12 +11,10 @@
 #                the toolkit makes it (x - 128) / 128, which the network takes
 #   lpr_rec      image: the 128x64 rectified plate, the same way
 #
-# The spotter is int16 (dynamic fixed point), its inputs and outputs too: the
-# camera gives it the planes' bytes and the runtime converts them. The STN
-# and the recognizer are uint8, and each of their inputs gets one sample more
-# whose values run 0..255, first in the list, so its quantization spans them
-# exactly and the camera's bytes go in unchanged, (x - 128) / 128 with scale
-# 1/128.
+# All three are uint8, and each input gets one sample more whose values run
+# 0..255, first in the list, so its quantization spans them exactly and the
+# camera's bytes go in unchanged: the identity for the spotter's planes,
+# (x - 128) / 128 with scale 1/128 for the STN's and the recognizer's crops.
 import glob
 import os
 import sys
@@ -26,6 +26,7 @@ import lpr  # noqa: E402
 from rknn.api import RKNN  # noqa: E402
 
 name, platform, out = sys.argv[1], sys.argv[2], sys.argv[3]
+opt = sys.argv[4:]
 cal = f"{out}/lpr/cal"
 work = f"{out}/work/{name}"
 os.makedirs(work, exist_ok=True)
@@ -51,11 +52,18 @@ if name == "lpr_spotter":
     inputs, sizes = ["y", "uv"], [[1, 256, 416], [1, 128, 416]]
     mean, std, reorder = [[0], [0]], [[1], [1]], None
     outputs = ["obb_s8", "obb_s16"]
-    # int16: in uint8 it lost 13 of the 195 plates FP32 found in the gate's
-    # set (93%, the gate asks 95%), in int16 none, at 29 ms a look on an
-    # RV1126. The toolkit's MMSE quantizer, the other way to try, fails on a
+    # uint8 with cross-layer equalization (use_cle): on the gate's set it
+    # finds 190 of the 195 plates FP32 finds, against 184 plainly, 178 with
+    # KL divergence, 181 with a moving average and 161 in int8 fixed point.
+    # int16 found all 195 but took 3.3 times as long (27.6 ms against 8.5 on
+    # an RV1126): its stride-2 convolutions go through the NPU's tensor
+    # processor to be reshuffled, a third of its time. MMSE fails on a
     # network of two inputs (it feeds the UV plane in the wrong shape).
-    dtype = "dynamic_fixed_point-i16"
+    dtype, algorithm, cle = "asymmetric_quantized-u8", "normal", True
+    if opt:
+        dtype = opt[0]
+        algorithm = opt[1] if len(opt) > 1 else "normal"
+        cle = len(opt) > 2 and opt[2] == "1"
 else:
     sub, (h, w) = ("stn", (70, 130)) if name == "lpr_stn" else ("rec", (64, 128))
     for p in sorted(glob.glob(f"{cal}/{sub}/*.npy")):
@@ -77,6 +85,8 @@ cfg = dict(mean_values=mean, std_values=std, target_platform=[platform],
            quantized_dtype=dtype, optimization_level=3)
 if reorder:
     cfg["reorder_channel"] = reorder
+if name == "lpr_spotter":
+    cfg.update(quantized_algorithm=algorithm, use_cle=cle)
 r.config(**cfg)
 assert r.load_onnx(model=f"{out}/onnx/{name}.onnx", inputs=inputs, input_size_list=sizes,
                    outputs=outputs) == 0

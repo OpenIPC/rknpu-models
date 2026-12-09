@@ -15,7 +15,11 @@
 #                two small fully connected layers -- in float, from
 #                lpr_stn_head.bin. Quantized, that head misplaced the plate's
 #                grid by up to a few pixels on the other NPUs that split it.
-#   lpr_rec      as it is.
+#   lpr_rec      its two 4x1 average pools (each half's four rows to one) are
+#                depthwise convolutions of weight 1/4, the same sums: the NPU
+#                ran the pools on its shader, 15 of the recognizer's 50 ms
+#                (profiled, the full runtime), the convolutions on its NN
+#                cores.
 # All three at opset 11 (save()).
 #
 # Writes <out>/onnx/lpr_{spotter,stn,rec}.onnx and <out>/lpr_stn_head.bin
@@ -134,5 +138,27 @@ def stn():
 
 spotter()
 stn()
-save(onnx.load(f"{src}/lpr_rec.onnx"), f"{out}/onnx/lpr_rec.onnx")
+def rec():
+    m = onnx.load(f"{src}/lpr_rec.onnx")
+    shapes = {v.name: [d.dim_value for d in v.type.tensor_type.shape.dim]
+              for v in onnx.shape_inference.infer_shapes(m).graph.value_info}
+    nodes = []
+    for n in m.graph.node:
+        a = {x.name: helper.get_attribute_value(x) for x in n.attribute}
+        if n.op_type != "AveragePool" or list(a.get("kernel_shape", [])) != [4, 1]:
+            nodes.append(n)
+            continue
+        assert list(a.get("strides", [])) == [4, 1] and not any(a.get("pads", [0])), n.name
+        c = shapes[n.input[0]][1]
+        w = f"{n.name}_w"
+        m.graph.initializer.append(numpy_helper.from_array(np.full((c, 1, 4, 1), 0.25, np.float32), w))
+        nodes.append(helper.make_node("Conv", [n.input[0], w], list(n.output), name=n.name + "_dw",
+                                      group=c, kernel_shape=[4, 1], strides=[4, 1]))
+    assert sum(n.op_type == "AveragePool" for n in nodes) == 0
+    del m.graph.node[:]
+    m.graph.node.extend(nodes)
+    save(m, f"{out}/onnx/lpr_rec.onnx")
+
+
+rec()
 print("lpr_spotter, lpr_stn, lpr_rec ->", f"{out}/onnx")

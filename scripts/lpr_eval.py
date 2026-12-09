@@ -5,9 +5,8 @@
 # lpr_eval.py report <out>: the quantized plate pipeline against FP32 on the eval
 #                           set; writes <out>/lpr_eval.md, non-zero on failure
 #
-# The quantized side (the spotter int16, the STN and recognizer uint8) is the
-# precompiled networks on an RV1126 (board.py npz), the
-# STN's head in float as majestic runs it (lpr.stn_head); the FP32 side is
+# The quantized side (all three uint8) is the precompiled networks on an
+# RV1126 (board.py npz), the STN's head in float as majestic runs it (lpr.stn_head); the FP32 side is
 # onnxruntime on the same inputs. The gate, from sgsnpu-models, on synthetic
 # plates the FP32 models were never trained on: the spotter finds the plate
 # where it was pasted (IoU >= 0.5) on at least FIND of them in FP32, and the
@@ -103,7 +102,7 @@ for k, i in enumerate(ids):
 n = len(ids)
 rows = ["| check | FP32 against quantized (RV1126 NPU, precompiled, mini runtime) |", "|---|---|",
         f"| spotter: the pasted plate found, FP32 | {fp_found}/{n} |",
-        f"| spotter (int16): finds it too | {both_found}/{fp_found} |",
+        f"| spotter (uint8): finds it too | {both_found}/{fp_found} |",
         f"| recognizer: the same text where FP32 reads it right | {kept}/{fp_ok} |",
         f"| recognizer: features, mean cosine similarity | {np.mean(cos):.4f} |",
         f"| recognizer: the same text, all | {same_text}/{n} |",

@@ -3,14 +3,18 @@
 Object detectors compiled for the NPU of Rockchip's RV1126 and RV1109, for
 majestic's object detection on OpenIPC firmware.
 
-| model | input | classes | NPU time, RV1126 / RV1109 |
+| model | input | classes | NPU time, RV1109 at 600 MHz |
 |---|---|---|---|
-| `yolov8n.rknn` | 640x384 NV12 | person, bicycle, car, motorcycle, bus, truck, cat, dog | 60 / 44 ms |
-| `pvdn.rknn` | 640x352 NV12 | person, vehicle | 39 / 37 ms |
+| `yolov8n.rknn` | 640x384 NV12 | person, bicycle, car, motorcycle, bus, truck, cat, dog | 36 ms |
+| `pvdn.rknn` | 640x352 NV12 | person, vehicle | 26.5 ms |
 
-The times are the lab's two boards, one model precompiled on the RV1126 and
-run on both by the mini runtime; the RV1109 runs its NPU at the clock its
-devfreq picks, which came out the faster of the two.
+The time is the lab RV1109's, the model precompiled on the RV1126 and run by
+the "mini" runtime, with the NPU at its rated 600 MHz (the RV1126's is rated
+934 MHz). The NPU's clock is the integrator's to set (devfreq's `userspace`
+governor, `/sys/class/devfreq/ffbc0000.npu`): left at the 396 MHz it boots
+at, the same model took 44 ms. A board too hot runs it slower again, as
+thermal cooling lowers the clock: the lab RV1126, at 100 C, held its NPU at
+300 MHz and took 59 ms.
 
 They are compiled from the checkpoints, and scored the way, of
 [OpenIPC/xmnpu-models](https://github.com/OpenIPC/xmnpu-models), which trains
@@ -27,11 +31,11 @@ the `"model"` block sgsnpu-models' README describes.
 
 ## Licence plates
 
-| file | input | what | NPU time on an RV1126 |
+| file | input | what | NPU time, RV1109 at 600 MHz |
 |---|---|---|---|
-| `lpr_spotter.rknn` | 416x256 NV12, int16 | finds plates as oriented boxes (stride 8 and 16) | 29 ms a look |
-| `lpr_stn.rknn` + `lpr_stn_head.bin` | 130x70 Y,U,V, uint8 | the 20 control points that straighten a plate | |
-| `lpr_rec.rknn` | 128x64 Y,U,V, uint8 | the recognizer's features and their attention projection | |
+| `lpr_spotter.rknn` | 416x256 NV12, uint8 | finds plates as oriented boxes (stride 8 and 16) | 5.4 ms a look |
+| `lpr_stn.rknn` + `lpr_stn_head.bin` | 130x70 Y,U,V, uint8 | the 20 control points that straighten a plate | 0.7 ms a plate |
+| `lpr_rec.rknn` | 128x64 Y,U,V, uint8 | the recognizer's features and their attention projection | 10.9 ms a plate |
 | `lpr_dec.bin` | | the attention decoder, float32, run on the CPU | |
 
 For majestic's licence-plate reading (its `lpr` settings), the networks of
@@ -40,12 +44,18 @@ sgsnpu-models' `lpr-onnx-v1` made into what this NPU runs (`lpr_front.py`):
 - The spotter takes the look's NV12 planes, as the detectors do. Its first
   layer turned RGB into the BT.601 YUV it was trained on; the ISPP writes
   BT.601 already, so the NV12 front puts Y, U and V side by side and a 1x1
-  convolution normalizes them in its place. It is **int16**: in uint8 it lost
-  13 of the 195 plates FP32 found in the gate's set, in int16 none.
+  convolution normalizes them in its place. It is uint8 with the toolkit's
+  cross-layer equalization (`use_cle`), which finds 190 of the 195 plates
+  FP32 finds in the gate's set, against 184 without it. int16 found all 195
+  but took three times as long: its stride-2 convolutions go through the
+  NPU's tensor processor to be reshuffled.
 - The STN's head -- two small fully connected layers -- runs on the CPU in
   float from `lpr_stn_head.bin`, as on the other NPUs that split it: the NPU
   gives the last feature map, and the camera averages each channel.
-- The recognizer is as it is.
+- The recognizer's two 4x1 average pools are depthwise convolutions of
+  weight 1/4, the same sums: the NPU ran the pools on its shader, the
+  convolutions run on its NN cores, which took the recognizer from 23.1 to
+  13.4 ms on the RV1109 at 396 MHz.
 
 They are calibrated, and checked against FP32 on the board, on synthetic
 plates (DejaVu Sans Condensed Bold) pasted into COCO128 pictures, never on
