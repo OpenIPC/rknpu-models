@@ -95,10 +95,14 @@ jobs:
           prev=$(gh release list --limit 100 --json tagName --jq '.[].tagName' |
             grep -E '^v[0-9]+$' | sort -V | tail -1 || true)
           bash scripts/reuse_points.sh out "$prev"
+          # COCO (1 GB) is kept by the runner in $RKNPU_CACHE when it sets one:
+          # the checkout cleans the workspace's own .cache every run. fetch.sh
+          # checks it against coco.txt either way.
+          cache=${RKNPU_CACHE:-.cache}
           if [ -s out/points.todo ]; then
-            bash scripts/fetch.sh coco.txt .cache/coco
-            unzip -qo -d coco .cache/coco/val2017.zip
-            unzip -qo -d coco .cache/coco/annotations_trainval2017.zip annotations/instances_val2017.json
+            bash scripts/fetch.sh coco.txt "$cache/coco"
+            unzip -qo -d coco "$cache/coco/val2017.zip"
+            unzip -qo -d coco "$cache/coco/annotations_trainval2017.zip" annotations/instances_val2017.json
           fi
           bash scripts/points.sh out coco/val2017 coco/annotations/instances_val2017.json
 

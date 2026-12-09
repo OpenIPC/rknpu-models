@@ -80,7 +80,9 @@ that runs its arguments on the board. `board.py setup` puts what the board
 needs in `$RKNPU_DIR` (default `/tmp/rknpu`, a tmpfs): both runtimes and
 `galcore_puma.ko` from airockchip/rknpu 1.7.7, pinned in `rknpu.txt`, and
 `rknn_run` (`board/rknn_run.c`), and loads galcore unless one is loaded.
-Nothing else on the board is written. A 512 MB RV1109 is not enough: the
+Nothing else on the board is written. The runner may keep COCO val2017
+(1 GB, for the operating points) in `$RKNPU_CACHE`; it is checked against
+`coco.txt` whether fetched or kept. A 512 MB RV1109 is not enough: the
 full runtime ran out of memory there precompiling.
 
 ## Building
