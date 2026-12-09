@@ -19,11 +19,40 @@ compiles them for SigmaStar's NPU. `export.py`, `operating_points.py`,
 `manifest.py`, `fetch.sh`, `images.txt` and `coco.txt` are that
 repository's.
 
-Each model is exported without its decode/NMS head: six uint8 NCHW outputs,
+Each detector is exported without its decode/NMS head: six uint8 NCHW outputs,
 a 64-channel DFL box map and a class map per stride (8, 16, 32), each with a
 scale and a zero point. Decoding is the consumer's job. `<model>.json` beside a model names its class channels
 and the presets' thresholds, as xmnpu-models' README describes, and carries
 the `"model"` block sgsnpu-models' README describes.
+
+## Licence plates
+
+| file | input | what | NPU time on an RV1126 |
+|---|---|---|---|
+| `lpr_spotter.rknn` | 416x256 NV12, int16 | finds plates as oriented boxes (stride 8 and 16) | 29 ms a look |
+| `lpr_stn.rknn` + `lpr_stn_head.bin` | 130x70 Y,U,V, uint8 | the 20 control points that straighten a plate | |
+| `lpr_rec.rknn` | 128x64 Y,U,V, uint8 | the recognizer's features and their attention projection | |
+| `lpr_dec.bin` | | the attention decoder, float32, run on the CPU | |
+
+For majestic's licence-plate reading (its `lpr` settings), the networks of
+sgsnpu-models' `lpr-onnx-v1` made into what this NPU runs (`lpr_front.py`):
+
+- The spotter takes the look's NV12 planes, as the detectors do. Its first
+  layer turned RGB into the BT.601 YUV it was trained on; the ISPP writes
+  BT.601 already, so the NV12 front puts Y, U and V side by side and a 1x1
+  convolution normalizes them in its place. It is **int16**: in uint8 it lost
+  13 of the 195 plates FP32 found in the gate's set, in int16 none.
+- The STN's head -- two small fully connected layers -- runs on the CPU in
+  float from `lpr_stn_head.bin`, as on the other NPUs that split it: the NPU
+  gives the last feature map, and the camera averages each channel.
+- The recognizer is as it is.
+
+They are calibrated, and checked against FP32 on the board, on synthetic
+plates (DejaVu Sans Condensed Bold) pasted into COCO128 pictures, never on
+photographs of real plates; `lpr_eval.md` in a release is the check. The
+reference arithmetic (`lpr.py`) is sgsnpu-models' with one change: the frames
+are BT.601, so a crop needs no conversion. The alphabet is that of Russian
+and Soviet-era plates.
 
 ## The stack
 
@@ -69,9 +98,10 @@ measured, not taken on trust:
 
 Only the `release` workflow publishes, never a workstation. A release carries
 the models, their `.json`, `SHA256SUMS`, `eval.md` (the precompiled int8
-model on an RV1126 against FP32 on held-out images; a model that loses a
-detection at 0.5 fails the release) and `points.md` (what each preset
-achieves on COCO val2017, on the board).
+detectors on an RV1126 against FP32 on held-out images; a model that loses a
+detection at 0.5 fails the release), `lpr_eval.md` (the plate networks'
+gate, above) and `points.md` (what each preset achieves on COCO val2017, on
+the board).
 
 The quantizing runs on GitHub's runner. Everything with the board in it runs
 on the project's own runner (`[self-hosted, rknpu]`), which reaches an

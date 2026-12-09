@@ -61,6 +61,9 @@ jobs:
             out/onnx/*.onnx
             out/sim/*.rknn
             out/rknn_run
+            out/lpr_stn_head.bin
+            out/lpr_dec.bin
+            out/lpr/eval
           if-no-files-found: error
 
   board:
@@ -119,11 +122,17 @@ jobs:
             echo
             cat out/eval.md
             echo
+            echo "The licence-plate networks, quantized (the spotter int16, the STN and"
+            echo "recognizer uint8) on the RV1126's NPU against FP32, on synthetic plates:"
+            echo
+            cat out/lpr_eval.md
+            echo
             echo "What each preset of majestic's object detection gets from these models"
             echo "(\`<model>.json\`, installed beside the model), on the board, on COCO val2017:"
             echo
             cat out/points.md
           } > notes.md
           gh release create "$TAG" --target "${{ github.sha }}" --title "$TAG" \
-            --notes-file notes.md out/*.rknn out/yolov8n.json out/pvdn.json out/SHA256SUMS \
-            out/eval.md out/points.md
+            --notes-file notes.md out/*.rknn out/lpr_stn_head.bin out/lpr_dec.bin \
+            out/yolov8n.json out/pvdn.json out/lpr_spotter.json out/lpr_recognizer.json \
+            out/SHA256SUMS out/eval.md out/lpr_eval.md out/points.md

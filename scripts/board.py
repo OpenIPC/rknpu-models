@@ -2,6 +2,7 @@
 # board.py precompile <name> <out>
 # board.py raw  <name> <H> <W> <image-dir> <out-dir>
 # board.py dets <name> <H> <W> <image-dir> <out-file>
+# board.py npz  <name> <in-dir> <out-dir>
 #
 # What rknn-toolkit 1.7.7 no longer does on a PC, done on an RV1126 board
 # (Rockchip dropped offline precompiling and the simulator after 1.7.3):
@@ -24,6 +25,10 @@
 #               input pixels -- every class at or above 0.001 in each cell,
 #               per-class NMS at IoU 0.7, at most 300 a picture -- and
 #               "# frames <n>", for operating_points.py
+#   npz         <out>/<name>.rknn on each <in-dir>/<id>.npz, whose arrays
+#               in0, in1, ... are its inputs in its own layout and type:
+#               <out-dir>/<id>.npz with out0, out1, ... dequantized, channels
+#               first (the plate networks' gate, lpr_eval.py)
 #
 # The board is an RV1126 running OpenIPC (1 GB: the full runtime ran out of
 # memory precompiling on a 512 MB RV1109), reached by $RKNPU_SSH, a command
@@ -100,24 +105,34 @@ def precompile(name, out):
 
 
 # "output 0 'p0b': 1x64x48x80 NCHW type 3 scale 0.13 zp 86 -> o.x.0.bin"
-OUT = re.compile(r"^output (\d+) '[^']*': 1x(\d+)x(\d+)x(\d+) (NCHW|NHWC) type 3 "
+OUT = re.compile(r"^output (\d+) '[^']*': 1x(\d+)x(\d+)x(\d+) (NCHW|NHWC) type (\d+) "
                  r"scale (\S+) zp (\d+)", re.M)
+# rknn's tensor types: uint8, and int16 for a dynamic fixed point model.
+DTYPE = {"3": np.uint8, "4": np.dtype("<i2"), "2": np.int8}
 
 
 def run(model, pictures):
     """The model on each (id, y, uv) of `pictures` on the board: {id: [maps]},
     each map dequantized, channels first."""
+    return run_inputs(model, [(i, [y.tobytes(), uv.tobytes()]) for i, y, uv in pictures])
+
+
+def run_inputs(model, items):
+    """The model on each (id, [input bytes...]) of `items` on the board."""
     on_board(f"rm -rf {DIR}/eval && mkdir -p {DIR}/eval && cat > {DIR}/eval/m.rknn", model)
     maps = {}
-    for c in range(0, len(pictures), CHUNK):
-        part = pictures[c:c + CHUNK]
+    for c in range(0, len(items), CHUNK):
+        part = items[c:c + CHUNK]
         files = {}
         lst = []
-        for i, y, uv in part:
-            files[f"{i}.y"], files[f"{i}.uv"] = y.tobytes(), uv.tobytes()
-            lst.append(f"o.{i} {i}.y {i}.uv")
+        for i, ins in part:
+            names = []
+            for k, data in enumerate(ins):
+                files[f"{i}.{k}"] = data
+                names.append(f"{i}.{k}")
+            lst.append(f"o.{i} " + " ".join(names))
         files["list"] = ("\n".join(lst) + "\n").encode()
-        log = on_board(f"cd {DIR}/eval && rm -f o.* *.y *.uv && tar x && "
+        log = on_board(f"cd {DIR}/eval && rm -f o.* *.[0-9] && tar x && "
                        f"LD_LIBRARY_PATH={DIR}/mini {DIR}/rknn_run m.rknn list 2>&1",
                        tar_of(files)).decode()
         q = OUT.findall(log)
@@ -128,10 +143,10 @@ def run(model, pictures):
         with tarfile.open(fileobj=io.BytesIO(blob)) as t:
             for m in t.getmembers():
                 got[m.name] = t.extractfile(m).read()
-        for i, _, _ in part:
+        for i, _ in part:
             out = []
-            for k, ch, hh, ww, fmt, scale, zp in q:
-                v = np.frombuffer(got[f"o.{i}.{k}.bin"], np.uint8).astype(np.float32)
+            for k, ch, hh, ww, fmt, ty, scale, zp in q:
+                v = np.frombuffer(got[f"o.{i}.{k}.bin"], DTYPE[ty]).astype(np.float32)
                 v = v.reshape(int(ch), int(hh), int(ww)) if fmt == "NCHW" else \
                     v.reshape(int(hh), int(ww), int(ch)).transpose(2, 0, 1)
                 out.append((v - int(zp)) * float(scale))
@@ -194,6 +209,19 @@ if mode == "setup":
     sys.exit(0)
 if mode == "precompile":
     precompile(sys.argv[2], sys.argv[3])
+    sys.exit(0)
+if mode == "npz":
+    name, src, dst = sys.argv[2], sys.argv[3], sys.argv[4]
+    out = os.environ.get("RKNPU_OUT", "out")
+    os.makedirs(dst, exist_ok=True)
+    items = []
+    for p in sorted(glob.glob(f"{src}/*.npz")):
+        z = np.load(p)
+        items.append((os.path.basename(p)[:-4], [z[f"in{k}"].tobytes() for k in range(len(z.files))]))
+    maps = run_inputs(open(f"{out}/{name}.rknn", "rb").read(), items)
+    for i, _ in items:
+        np.savez(f"{dst}/{i}.npz", **{f"out{k}": m for k, m in enumerate(maps[i])})
+    print(name, len(items), "inputs run on the board")
     sys.exit(0)
 name, h, w, src, dst = sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
 # The build's out directory, where <name>.rknn is.

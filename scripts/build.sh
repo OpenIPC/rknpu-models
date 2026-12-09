@@ -14,7 +14,9 @@
 #      b. precompile it on the board (board.py precompile): <name>.rknn, what
 #         the camera's mini runtime loads
 #   5. run it on the board with the mini runtime (board.py raw) and check it
-#      against FP32 (eval.py); write SHA256SUMS
+#      against FP32 (eval.py)
+#   6. the licence-plate networks the same way (lpr.sh), checked against FP32
+#      on synthetic plates; write SHA256SUMS
 set -euo pipefail
 src=$(cd "$(dirname "$0")/.." && pwd)
 out=${1:-$src/out} stage=${2:-all}
@@ -56,6 +58,11 @@ grep -v '^#' "$src/models.txt" | while read -r name weights h w keep groups; do
 		"$out/images/eval" "$out/raw/$name"
 done
 
+# The licence-plate networks, with the same stage: quantized here, precompiled
+# and gated on the board (lpr.sh -> lpr_eval.md).
+bash "$src/scripts/lpr.sh" "$out" "$cache" "$stage"
+
 [ "$stage" != quantize ] || exit 0
 python3 "$src/scripts/eval.py" "$out"
-cd "$out" && sha256sum ./*.rknn | sed 's# \./# #' > SHA256SUMS && cat SHA256SUMS
+cd "$out" && sha256sum ./*.rknn ./lpr_stn_head.bin ./lpr_dec.bin | sed 's# \./# #' > SHA256SUMS &&
+	cat SHA256SUMS

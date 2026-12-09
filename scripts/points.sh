@@ -35,4 +35,4 @@ done
 # What each model is (manifests.json), into its .json: after the points,
 # which write that file, and before the sums, which cover it.
 python3 "$src/scripts/manifest.py" "$out" "$src/manifests.json"
-cd "$out" && shopt -s nullglob && sha256sum ./*.rknn ./*.json | sed 's# \./# #' > SHA256SUMS && cat SHA256SUMS
+cd "$out" && shopt -s nullglob && sha256sum ./*.rknn ./lpr_stn_head.bin ./lpr_dec.bin ./*.json | sed 's# \./# #' > SHA256SUMS && cat SHA256SUMS

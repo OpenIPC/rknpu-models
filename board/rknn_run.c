@@ -6,12 +6,15 @@
  *   rknn_run <model.rknn> <list>
  *
  * Each line of <list> is "<out_prefix> <in0> [<in1> ...]": input k is filled
- * from file in<k>, exactly its size, passed through as it is (uint8, the
- * model's own layout); output i is written to <out_prefix>.<i>.bin as the
- * runtime gives it, quantized. For the first line, each output's dims and
- * quantization are printed:
+ * from file in<k>, uint8, one byte an element in the model's own layout,
+ * passed through when the input is uint8 and converted by the runtime when it
+ * is not (an int16 model's); output i is written to <out_prefix>.<i>.bin as
+ * the runtime gives it, quantized (uint8, or int16 little-endian). For the
+ * first line, each output's dims and quantization are printed:
  *
  *   output <i> '<name>': 1x<C>x<H>x<W> NCHW|NHWC type <t> scale <s> zp <z>
+ *
+ * type being rknn's (3 uint8, 4 int16), and the value (q - zp) * scale.
  *
  * and at the end "runs <n>, npu <ms> ms each on average". The model is
  * loaded once.
@@ -146,12 +149,17 @@ int main(int argc, char **argv) {
         for (uint32_t k = 0; k < num.n_input; k++) {
             long size = 0;
             void *buf = read_file(word[k + 1], &size);
-            if (!buf || size != (long)in[k].size) {
-                fprintf(stderr, "%s: want exactly %u bytes\n", word[k + 1], in[k].size);
+            if (!buf || size != (long)in[k].n_elems) {
+                fprintf(stderr, "%s: want exactly %u bytes\n", word[k + 1], in[k].n_elems);
                 return 1;
             }
-            rknn_input ri = {.index = k, .buf = buf, .size = in[k].size, .pass_through = 1,
-                .type = in[k].type, .fmt = in[k].fmt};
+            /* A uint8 input is passed through, its quantization the
+             * identity (or the model's own normalization of the bytes); any
+             * other is given as uint8 in the input's layout and converted
+             * by the runtime. */
+            const int pass = in[k].type == RKNN_TENSOR_UINT8;
+            rknn_input ri = {.index = k, .buf = buf, .size = (uint32_t)size, .pass_through = pass,
+                .type = pass ? in[k].type : RKNN_TENSOR_UINT8, .fmt = in[k].fmt};
             ret = rk.inputs_set(ctx, 1, &ri);
             free(buf);
             if (ret != RKNN_SUCC) {
@@ -182,10 +190,15 @@ int main(int argc, char **argv) {
                 const rknn_tensor_attr *a = &out[i];
                 /* dims are innermost first: {W, H, C, N}, or {C, W, H, N} for NHWC */
                 const int nhwc = a->fmt == RKNN_TENSOR_NHWC;
+                /* The scale of a dynamic fixed point tensor is 2^-fl. */
+                const float scale = a->qnt_type == RKNN_TENSOR_QNT_DFP
+                                        ? (a->fl >= 0 ? 1.0f / (float)(1u << a->fl)
+                                                      : (float)(1u << -a->fl))
+                                        : a->scale;
                 printf("output %u '%s': 1x%ux%ux%u %s type %d scale %g zp %u\n", i, a->name,
                     nhwc ? a->dims[0] : a->dims[2], nhwc ? a->dims[2] : a->dims[1],
-                    nhwc ? a->dims[1] : a->dims[0], nhwc ? "NHWC" : "NCHW", (int)a->type,
-                    a->scale, a->zp);
+                    nhwc ? a->dims[1] : a->dims[0], nhwc ? "NHWC" : "NCHW", (int)a->type, scale,
+                    a->qnt_type == RKNN_TENSOR_QNT_DFP ? 0u : a->zp);
             }
         }
         rk.outputs_release(ctx, num.n_output, ro);
