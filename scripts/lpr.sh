@@ -1,8 +1,13 @@
 #!/bin/bash
 # lpr.sh <out> <cache> [all|quantize|board]: the licence-plate networks majestic
-# reads plates with -- lpr_spotter, lpr_stn (its head in lpr_stn_head.bin) and
-# lpr_rec -- and the decoder it runs on the CPU (lpr_dec.bin), from lpr-onnx
-# in sources.txt; called by build.sh with its stage.
+# reads plates with -- spotter, STN (its head in <stn>_head.bin) and
+# recognizer -- the decoder it runs on the CPU, the country head and the
+# manifest majestic reads the model by (alphabet, plate formats, countries,
+# and the set's files), from the lpr-*-onnx sources in sources.txt; called by
+# build.sh with its stage. The set is named after its model --
+# lpr-world-v2.json, lpr-world-v2-rec.rknn, lpr-spotter-v13b.rknn, ...
+# (lpr_set.py) -- and built under working names (lpr_rec.rknn, ...) in
+# between.
 #
 # Calibrated on synthetic plates pasted into COCO128 pictures (lpr_cal.py),
 # not on photographs of real ones, and checked against FP32 on a second
@@ -14,8 +19,8 @@ out=$1 cache=$2 stage=${3:-all} platform=${RKNPU_PLATFORM:-rv1126}
 nets="lpr_spotter lpr_stn lpr_rec"
 if [ "$stage" != board ]; then
 	rm -rf "$out/lpr" "$out/raw/lpr" "$out/lpr-onnx" && mkdir -p "$out/lpr-onnx"
-	tar -xzf "$cache/lpr-onnx-v1.tar.gz" -C "$out/lpr-onnx"
-	cp "$out/lpr-onnx/lpr_dec.bin" "$out/lpr_dec.bin"
+	tar -xzf "$cache/lpr-world-v2-onnx.tar.gz" -C "$out/lpr-onnx"
+	python3 "$src/scripts/lpr_set.py" in "$out/lpr-onnx" "$out"
 	python3 "$src/scripts/lpr_front.py" "$out/lpr-onnx" "$out"
 	unzip -qo -j -d "$cache" "$cache/dejavu-fonts-ttf-2.37.zip" \
 		'dejavu-fonts-ttf-2.37/ttf/DejaVuSansCondensed-Bold.ttf'
@@ -36,3 +41,4 @@ board npz lpr_stn "$out/lpr/eval/in/stn" "$out/raw/lpr/stn"
 python3 "$src/scripts/lpr_eval.py" rects "$out"
 board npz lpr_rec "$out/lpr/eval/in/rec" "$out/raw/lpr/rec"
 python3 "$src/scripts/lpr_eval.py" report "$out"
+python3 "$src/scripts/lpr_set.py" out "$out" .rknn

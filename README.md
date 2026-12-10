@@ -31,38 +31,75 @@ the `"model"` block sgsnpu-models' README describes.
 
 ## Licence plates
 
-| file | input | what | NPU time, RV1109 at 600 MHz |
-|---|---|---|---|
-| `lpr_spotter.rknn` | 416x256 NV12, uint8 | finds plates as oriented boxes (stride 8 and 16) | 5.4 ms a look |
-| `lpr_stn.rknn` + `lpr_stn_head.bin` | 130x70 Y,U,V, uint8 | the 20 control points that straighten a plate | 0.7 ms a plate |
-| `lpr_rec.rknn` | 128x64 Y,U,V, uint8 | the recognizer's features and their attention projection | 10.9 ms a plate |
-| `lpr_dec.bin` | | the attention decoder, float32, run on the CPU | |
+| file | input | what |
+|---|---|---|
+| `lpr-world-v2.json` | | the model's manifest: its name, its files, the alphabet, each country's plate formats and the countries' codes |
+| `lpr-spotter-v13b.rknn` | 416x256 NV12, uint8 | finds plates as oriented boxes (stride 8 and 16) |
+| `lpr-world-v2-stn.rknn` + `lpr-world-v2-stn_head.bin` | 130x70 Y,U,V, uint8 | the 20 control points that straighten a plate |
+| `lpr-world-v2-rec.rknn` | 128x64 Y,U,V, uint8 | the recognizer's features and their attention projection, 384 steps |
+| `lpr-world-v2-dec.bin` | | the attention decoder, float32, run on the CPU |
+| `lpr-world-v2-region.bin` | | the country head: which country a plate is from, float32, on the CPU |
+
+A plate model is a set of files named after it, and its manifest is the
+set's entry point: majestic reads `lpr-world-v2.json` and loads the files its
+`"files"` name (`lpr.model` picks a set by name where several are installed).
+The name is the model's own, the one it has in training and evaluation:
+`lpr-world-v2` is the second world recognizer, `lpr-spotter-v13b` the spotter
+it was made with. The STN's head is named after its STN, `<stn>_head.bin`
+beside `<stn>.rknn` (`lpr-world-v2-stn_head.bin`), as majestic looks for it;
+that takes a majestic that names the head so (v3's `lpr_stn.rknn` gets
+`lpr_stn_head.bin` by the same rule), and the firmware takes this release
+only with it. v3 and earlier shipped one Russian model under fixed names
+(`lpr_spotter.rknn`, `lpr_stn.rknn`, `lpr_rec.rknn`, `lpr_dec.bin`), which
+majestic still reads where there is no manifest; on the RV1109 at
+600 MHz those three networks took 5.4, 0.7 and 10.9 ms.
+
+From v4 one model reads the plates of several countries: Russia and the
+Soviet-era ones, the Netherlands, Germany, Belgium, France, Poland, Spain,
+Italy and China, in one alphabet of 90 glyphs. It also says which country a
+plate is from: the country head weighs the plate's look, and majestic weighs
+that by whether the number fits the country's formats (the manifest's). The
+recognizer reads the plate in three streams (its two halves and the whole,
+128 steps each), 384 steps where v3's had 256; majestic's RV1126 backend
+takes it whole. v3 and earlier read Russian and Soviet-era plates only.
 
 For majestic's licence-plate reading (its `lpr` settings), the networks of
-sgsnpu-models' `lpr-onnx-v1` made into what this NPU runs (`lpr_front.py`):
+sgsnpu-models' `lpr-world-v2-onnx` (`sources.txt`) made into what this NPU
+runs (`lpr_front.py`):
 
 - The spotter takes the look's NV12 planes, as the detectors do. Its first
   layer turned RGB into the BT.601 YUV it was trained on; the ISPP writes
   BT.601 already, so the NV12 front puts Y, U and V side by side and a 1x1
-  convolution normalizes them in its place. It is uint8 with the toolkit's
-  cross-layer equalization (`use_cle`), which finds 190 of the 195 plates
-  FP32 finds in the gate's set, against 184 without it. int16 found all 195
-  but took three times as long: its stride-2 convolutions go through the
-  NPU's tensor processor to be reshuffled.
+  convolution normalizes them in its place. It is uint8, calibrated by KL
+  divergence, which finds 210 of the 218 plates FP32 finds in the gate's
+  set; v3's spotter was uint8 with cross-layer equalization (`use_cle`),
+  which here finds 201. int16 found all 218 but took 3.3 times as long: its
+  stride-2 convolutions go through the NPU's tensor processor to be
+  reshuffled.
 - The STN's head -- two small fully connected layers -- runs on the CPU in
-  float from `lpr_stn_head.bin`, as on the other NPUs that split it: the NPU
+  float from `<stn>_head.bin`, as on the other NPUs that split it: the NPU
   gives the last feature map, and the camera averages each channel.
-- The recognizer's two 4x1 average pools are depthwise convolutions of
-  weight 1/4, the same sums: the NPU ran the pools on its shader, the
-  convolutions run on its NN cores, which took the recognizer from 23.1 to
-  13.4 ms on the RV1109 at 396 MHz.
+- The recognizer's average pools (each half's four rows to one, and the
+  whole plate's two to one) are depthwise convolutions of the same sums: the
+  NPU ran the pools on its shader, the convolutions run on its NN cores,
+  which took v3's (Russian) recognizer from 23.1 to 13.4 ms on the RV1109
+  at 396 MHz. It is calibrated one plate a batch: the toolkit's Slice keeps
+  only the first plate of a batch, so the two half-plate streams saw one
+  plate of each hundred, and the whole-plate stream all of them, which its
+  Concat could not join.
+
+On the lab RV1126, its NPU held at 300 MHz by heat, the world recognizer
+takes 24.8 ms where v3's took 17.7 (the spotter 7.7 and 7.1, the STN 1.2
+and 1.3): about 1.4 times v3's a plate, not measured on an RV1109.
 
 They are calibrated, and checked against FP32 on the board, on synthetic
 plates (DejaVu Sans Condensed Bold) pasted into COCO128 pictures, never on
 photographs of real plates; `lpr_eval.md` in a release is the check. The
-reference arithmetic (`lpr.py`) is sgsnpu-models' with one change: the frames
-are BT.601, so a crop needs no conversion. The alphabet is that of Russian
-and Soviet-era plates.
+synthetic plates are Russian-looking only; how the int8 pipeline reads the
+other countries' plates is measured in sgsnpu-models (its README, on
+held-out real plates, offline). The reference arithmetic (`lpr.py`) is
+sgsnpu-models' with one change: the frames are BT.601, so a crop needs no
+conversion; its decoder takes the alphabet from the manifest.
 
 ## The stack
 

@@ -52,14 +52,16 @@ if name == "lpr_spotter":
     inputs, sizes = ["y", "uv"], [[1, 256, 416], [1, 128, 416]]
     mean, std, reorder = [[0], [0]], [[1], [1]], None
     outputs = ["obb_s8", "obb_s16"]
-    # uint8 with cross-layer equalization (use_cle): on the gate's set it
-    # finds 190 of the 195 plates FP32 finds, against 184 plainly, 178 with
-    # KL divergence, 181 with a moving average and 161 in int8 fixed point.
-    # int16 found all 195 but took 3.3 times as long (27.6 ms against 8.5 on
-    # an RV1126): its stride-2 convolutions go through the NPU's tensor
-    # processor to be reshuffled, a third of its time. MMSE fails on a
-    # network of two inputs (it feeds the UV plane in the wrong shape).
-    dtype, algorithm, cle = "asymmetric_quantized-u8", "normal", True
+    # uint8, calibrated by KL divergence. On the gate's set lpr-spotter-v13b
+    # finds 210 of the 218 plates FP32 finds that way, against 208 plainly or
+    # with a moving average (with or without cross-layer equalization), 209
+    # with KL and CLE, and 201 with CLE alone, which v3's spotter was built
+    # with (190 of 195 there). int16 finds all 218 but takes 3.3 times as
+    # long (25.4 ms against 7.7 on the lab RV1126 at 300 MHz): its stride-2
+    # convolutions go through the NPU's tensor processor to be reshuffled.
+    # MMSE fails on a network of two inputs (it feeds the UV plane in the
+    # wrong shape).
+    dtype, algorithm, cle = "asymmetric_quantized-u8", "kl_divergence", False
     if opt:
         dtype = opt[0]
         algorithm = opt[1] if len(opt) > 1 else "normal"
@@ -87,6 +89,13 @@ if reorder:
     cfg["reorder_channel"] = reorder
 if name == "lpr_spotter":
     cfg.update(quantized_algorithm=algorithm, use_cle=cle)
+if name == "lpr_rec":
+    # One plate a batch. The toolkit's Slice keeps only the first of a
+    # batch: the recognizer's two half-plate streams (Slice) saw one plate of
+    # each hundred, and the world model's whole-plate stream (no Slice) all
+    # hundred, which its Concat cannot join. A batch of one gives every
+    # stream every plate.
+    cfg["batch_size"] = 1
 r.config(**cfg)
 assert r.load_onnx(model=f"{out}/onnx/{name}.onnx", inputs=inputs, input_size_list=sizes,
                    outputs=outputs) == 0
