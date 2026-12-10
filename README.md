@@ -35,7 +35,7 @@ the `"model"` block sgsnpu-models' README describes.
 |---|---|---|
 | `lpr-world-v2.json` | | the model's manifest: its name, its files, the alphabet, each country's plate formats and the countries' codes |
 | `lpr-spotter-v13b.rknn` | 416x256 NV12, uint8 | finds plates as oriented boxes (stride 8 and 16) |
-| `lpr-world-v2-stn.rknn` + `lpr_stn_head.bin` | 130x70 Y,U,V, uint8 | the 20 control points that straighten a plate |
+| `lpr-world-v2-stn.rknn` + `lpr-world-v2-stn_head.bin` | 130x70 Y,U,V, uint8 | the 20 control points that straighten a plate |
 | `lpr-world-v2-rec.rknn` | 128x64 Y,U,V, uint8 | the recognizer's features and their attention projection, 384 steps |
 | `lpr-world-v2-dec.bin` | | the attention decoder, float32, run on the CPU |
 | `lpr-world-v2-region.bin` | | the country head: which country a plate is from, float32, on the CPU |
@@ -45,11 +45,13 @@ set's entry point: majestic reads `lpr-world-v2.json` and loads the files its
 `"files"` name (`lpr.model` picks a set by name where several are installed).
 The name is the model's own, the one it has in training and evaluation:
 `lpr-world-v2` is the second world recognizer, `lpr-spotter-v13b` the spotter
-it was made with. The STN's head keeps its name, `lpr_stn_head.bin`, as
-majestic reads it beside the STN whatever the STN is called; it is the
-`lpr-world-v2` STN's. v3 and earlier shipped one Russian model under fixed
-names (`lpr_spotter.rknn`, `lpr_stn.rknn`, `lpr_rec.rknn`, `lpr_dec.bin`),
-which majestic still reads where there is no manifest; on the RV1109 at
+it was made with. The STN's head is named after its STN, `<stn>_head.bin`
+beside `<stn>.rknn` (`lpr-world-v2-stn_head.bin`), as majestic looks for it;
+that takes a majestic that names the head so (v3's `lpr_stn.rknn` gets
+`lpr_stn_head.bin` by the same rule), and the firmware takes this release
+only with it. v3 and earlier shipped one Russian model under fixed names
+(`lpr_spotter.rknn`, `lpr_stn.rknn`, `lpr_rec.rknn`, `lpr_dec.bin`), which
+majestic still reads where there is no manifest; on the RV1109 at
 600 MHz those three networks took 5.4, 0.7 and 10.9 ms.
 
 From v4 one model reads the plates of several countries: Russia and the
@@ -75,7 +77,7 @@ runs (`lpr_front.py`):
   stride-2 convolutions go through the NPU's tensor processor to be
   reshuffled.
 - The STN's head -- two small fully connected layers -- runs on the CPU in
-  float from `lpr_stn_head.bin`, as on the other NPUs that split it: the NPU
+  float from `<stn>_head.bin`, as on the other NPUs that split it: the NPU
   gives the last feature map, and the camera averages each channel.
 - The recognizer's average pools (each half's four rows to one, and the
   whole plate's two to one) are depthwise convolutions of the same sums: the

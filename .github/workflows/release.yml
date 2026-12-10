@@ -135,6 +135,6 @@ jobs:
             cat out/points.md
           } > notes.md
           gh release create "$TAG" --target "${{ github.sha }}" --title "$TAG" \
-            --notes-file notes.md out/*.rknn out/lpr_stn_head.bin out/lpr-*.bin out/lpr-*.json \
+            --notes-file notes.md out/*.rknn out/lpr-*.bin out/lpr-*.json \
             out/yolov8n.json out/pvdn.json \
             out/SHA256SUMS out/eval.md out/lpr_eval.md out/points.md

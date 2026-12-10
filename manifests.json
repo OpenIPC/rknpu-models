@@ -165,7 +165,7 @@
     ],
     "files": [
       "lpr-world-v2-stn.rknn",
-      "lpr_stn_head.bin",
+      "lpr-world-v2-stn_head.bin",
       "lpr-world-v2-rec.rknn",
       "lpr-world-v2-dec.bin",
       "lpr-world-v2-region.bin"

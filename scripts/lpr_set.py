@@ -11,8 +11,8 @@
 # A plate model is a set of files named after it, its manifest the entry
 # point that names the rest ("files"); majestic loads them by those names
 # (its docs/npu-detection.md, "Which model: a named set"). The STN's head
-# (lpr_front.py) keeps its name, lpr_stn_head.bin: majestic reads it by that
-# name beside the STN, whatever the STN is called.
+# (lpr_front.py's lpr_stn_head.bin) is named after its STN, as majestic looks
+# for it: <stn>_head.bin beside <stn>.rknn.
 import glob
 import json
 import os
@@ -38,6 +38,10 @@ def moves(m, ext, src, out):
         if key in f:
             pairs.append((os.path.join(src, f[key]), os.path.join(out, work),
                           os.path.join(out, work), os.path.join(out, f[key])))
+    # the STN's head, which the camera runs on the CPU: built here, not a
+    # source
+    pairs.append((None, None, os.path.join(out, "lpr_stn_head.bin"),
+                  os.path.join(out, f["stn"] + "_head.bin")))
     return pairs
 
 
@@ -53,7 +57,8 @@ def main():
             raise SystemExit(f"{src}: {len(m)} plate model manifests, not one")
         man = manifest(m[0])
         for named, working, _, _ in moves(man, "", src, out):
-            os.replace(named, working)
+            if named:
+                os.replace(named, working)
         os.replace(m[0], os.path.join(out, "lpr_manifest.json"))
         print(f"{man['name']}: {', '.join(sorted(man['files'].values()))}")
     elif mode == "out" and len(sys.argv) == 4:

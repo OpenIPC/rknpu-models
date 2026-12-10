@@ -1,6 +1,6 @@
 #!/bin/bash
 # lpr.sh <out> <cache> [all|quantize|board]: the licence-plate networks majestic
-# reads plates with -- spotter, STN (its head in lpr_stn_head.bin) and
+# reads plates with -- spotter, STN (its head in <stn>_head.bin) and
 # recognizer -- the decoder it runs on the CPU, the country head and the
 # manifest majestic reads the model by (alphabet, plate formats, countries,
 # and the set's files), from the lpr-*-onnx sources in sources.txt; called by
