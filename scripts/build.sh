@@ -64,5 +64,5 @@ bash "$src/scripts/lpr.sh" "$out" "$cache" "$stage"
 
 [ "$stage" != quantize ] || exit 0
 python3 "$src/scripts/eval.py" "$out"
-cd "$out" && sha256sum ./*.rknn ./lpr-*.bin | sed 's# \./# #' > SHA256SUMS &&
+cd "$out" && sha256sum ./*.rknn ./lpr-*.bin ./lpr-*.json | sed 's# \./# #' > SHA256SUMS &&
 	cat SHA256SUMS
